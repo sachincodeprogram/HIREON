@@ -5,8 +5,9 @@ import { useNavigate } from 'react-router-dom'
 import { useDetail } from '../nav'
 import { isActive } from '../analytics'
 import { Avatar, CopyButton, Drawer, Field, MiniStat, Pill, StatusBadge } from '../components/ui'
-import { IconCheck, IconExternal, IconPin } from '../components/icons'
+import { IconBox, IconCheck, IconExternal, IconPin } from '../components/icons'
 import MarkDeliveredDialog from '../components/MarkDeliveredDialog'
+import MarkPickedUpDialog from '../components/MarkPickedUpDialog'
 
 const STEPS = ['pending', 'accepted', 'picked_up', 'in_transit', 'delivered'] as const
 
@@ -20,6 +21,7 @@ export default function OrderDrawer({ order, onClose }: { order: Order | null; o
   const { openUser } = useDetail()
   const nav = useNavigate()
   const [delivering, setDelivering] = useState(false)
+  const [pickingUp, setPickingUp] = useState(false)
   if (!order) return null
   const o = order
   const cancelled = o.status === 'cancelled'
@@ -30,6 +32,8 @@ export default function OrderDrawer({ order, onClose }: { order: Order | null; o
   const map = mapsLink(o)
   // Parcel uth chuka par order atka hai (jaise COD swipe bug) — admin complete kar sake
   const canMarkDelivered = !!o.rider && (o.status === 'picked_up' || o.status === 'in_transit')
+  // Rider pahunch gaya par pickup OTP/app me confirm nahi ho raha — admin picked up kar sake
+  const canMarkPickedUp = !!o.rider && o.status === 'accepted'
   const stepTime = (s: string) => s === 'pending' ? o.createdAt : o.timeline?.find(t => t.status === s)?.timestamp
 
   return (
@@ -42,6 +46,13 @@ export default function OrderDrawer({ order, onClose }: { order: Order | null; o
           <span className="live-pulse" />
           <span><span className="strong">Track live</span><span className="muted small"> · see the rider on the map and send the customer an update</span></span>
           <IconExternal />
+        </button>
+      )}
+
+      {canMarkPickedUp && (
+        <button className="track-cta deliver-cta" onClick={() => setPickingUp(true)}>
+          <IconBox />
+          <span><span className="strong">Mark as picked up</span><span className="muted small"> · rider has the parcel but couldn’t confirm pickup in the app</span></span>
         </button>
       )}
 
@@ -157,6 +168,7 @@ export default function OrderDrawer({ order, onClose }: { order: Order | null; o
         </section>
       )}
       {delivering && <MarkDeliveredDialog order={o} onClose={() => setDelivering(false)} />}
+      {pickingUp && <MarkPickedUpDialog order={o} onClose={() => setPickingUp(false)} />}
     </Drawer>
   )
 }

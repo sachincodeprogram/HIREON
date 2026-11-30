@@ -428,4 +428,8 @@ export const api = {
   // (rider stats + commission/earning wahi jo rider ke swipe se hota)
   markDelivered: (id: string, reason: string) =>
     request<Order>('POST', '/orders/' + encodeURIComponent(id) + '/mark-delivered', { body: { reason } }),
+
+  // Rider pickup OTP/app me confirm nahi kar pa raha — admin accepted order ko picked_up karta hai
+  markPickedUp: (id: string, reason: string) =>
+    request<Order>('POST', '/orders/' + encodeURIComponent(id) + '/mark-picked-up', { body: { reason } }),
 }

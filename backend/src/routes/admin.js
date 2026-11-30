@@ -22,6 +22,8 @@ router.get('/stats',  adminKey, ctrl.getStats);
 router.get('/orders', adminKey, ctrl.getAllOrders);
 // Atka hua (picked_up) order admin complete kare — rider wala hi settlement chalta hai
 router.post('/orders/:id/mark-delivered', adminKey, ctrl.markDelivered);
+// Rider pickup confirm nahi kar pa raha (OTP/app issue) — admin accepted order ko picked_up kare
+router.post('/orders/:id/mark-picked-up', adminKey, ctrl.markPickedUp);
 router.get('/users',  adminKey, ctrl.getAllUsers);
 router.get('/live',   adminKey, ctrl.getLive);
 router.get('/activity', adminKey, ctrl.getActivity);

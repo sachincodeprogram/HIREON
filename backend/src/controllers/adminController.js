@@ -333,4 +333,48 @@ const markDelivered = async (req, res) => {
   }
 };
 
-module.exports = { getStats, getAllOrders, getAllUsers, blockUser, unblockUser, getLive, getActivity, markDelivered };
+// POST /api/v1/admin/orders/:id/mark-picked-up — rider ne parcel utha liya par app me
+// pickup confirm nahi ho paya (OTP nahi mila / app atak gaya / network) to admin
+// order picked_up kar sakta hai. Sirf 'accepted' se — atomic, taaki retry ya
+// race me order peeche na jaaye. Paise ka koi hisaab yahan nahi hota.
+const markPickedUp = async (req, res) => {
+  try {
+    const reason = String(req.body?.reason || '').trim().slice(0, 300);
+    if (reason.length < 3) return res.status(400).json(error('Reason is required'));
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json(error('Order not found'));
+
+    const found = await Order.findById(req.params.id).select('status rider');
+    if (!found) return res.status(404).json(error('Order not found'));
+    if (!found.rider) return res.status(400).json(error('No rider is assigned to this order'));
+    if (['picked_up', 'in_transit', 'delivered'].includes(found.status)) {
+      return res.status(400).json(error('Pickup is already done (current: ' + found.status + ')'));
+    }
+    if (found.status !== 'accepted') {
+      return res.status(400).json(error('Only accepted orders can be marked picked up (current: ' + found.status + ')'));
+    }
+
+    const updated = await Order.findOneAndUpdate(
+      { _id: found._id, status: 'accepted', rider: found.rider },
+      {
+        $set: { status: 'picked_up' },
+        $push: { timeline: { status: 'picked_up', note: 'Marked picked up by admin: ' + reason } },
+      },
+      { returnDocument: 'after' }
+    );
+    if (!updated) return res.status(409).json(error('Order changed meanwhile — refresh and try again'));
+
+    // Rider + customer dono room me hain — rider ki screen delivery step par chali jaati hai
+    req.io?.to(updated._id.toString()).emit('order_update', { status: 'picked_up' });
+
+    const full = await Order.findById(updated._id)
+      .select('-pickupOtp -deliveryOtp')
+      .populate('customer', 'name email phone')
+      .populate('rider', 'name email phone vehicleType vehicleNumber')
+      .lean();
+    res.json(success('Order marked picked up', full));
+  } catch (err) {
+    res.status(500).json(error(err.message));
+  }
+};
+
+module.exports = { getStats, getAllOrders, getAllUsers, blockUser, unblockUser, getLive, getActivity, markDelivered, markPickedUp };
