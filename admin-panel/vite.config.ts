@@ -8,6 +8,17 @@ const BACKEND = process.env.HIREON_API_ORIGIN || 'https://hireon-2b4t.onrender.c
 export default defineConfig({
   plugins: [react()],
   server: {
-    proxy: { '/api': { target: BACKEND, changeOrigin: true } },
+    proxy: {
+      '/api': {
+        target: BACKEND,
+        changeOrigin: true,
+        // Browser POST/PUT/PATCH par "Origin: http://localhost:5173" bhejta hai — backend ke
+        // ALLOWED_ORIGINS me localhost nahi, to save/preview CORS se fail hote the (GET chal jaate).
+        // Proxy server-to-server hai, isliye Origin hata do; live (Vercel) par koi asar nahi.
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq) => { proxyReq.removeHeader('origin') })
+        },
+      },
+    },
   },
 })
