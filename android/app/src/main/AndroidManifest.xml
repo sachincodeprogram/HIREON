@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Android 14+: location type ki foreground service (rider duty tracking,
+         com.hireon.duty.DutyLocationService) ke liye zaroori. Service duty ON par
+         app khuli hote hi start hoti hai, isliye ACCESS_BACKGROUND_LOCATION
+         ("Allow all the time") ki zarurat nahi. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Android 13+ par push notification dikhane ke liye runtime permission -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -45,6 +50,14 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+      <!-- Rider duty: native foreground location service (screen off / app
+           swipe par bhi har 30s GPS backend ko). stopWithTask=false: recents se
+           swipe par bhi chalti rahe. -->
+      <service
+        android:name=".duty.DutyLocationService"
+        android:exported="false"
+        android:stopWithTask="false"
+        android:foregroundServiceType="location" />
       <meta-data
         android:name="com.google.android.geo.API_KEY"
         android:value="AIzaSyCeRdrgB7MsW-YWmkcY-ATGol9_xCJ9goM"/>

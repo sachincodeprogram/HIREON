@@ -624,6 +624,17 @@ const en = {
   'active.stopDeliveredMsg': 'Now head to the next drop.',
   'active.finalDrop': 'Final drop',
   'active.dropsProgress': '{done}/{total} drops done',
+  // ── Duty foreground service (notification + battery prompt) ──
+  'duty.channelName':  'Duty status',
+  'duty.channelDesc':  'Shows while you are on duty and sharing live location',
+  'duty.notifTitle':   "You're online",
+  'duty.notifBody':    'Receiving orders · live location is being shared',
+  'duty.gpsOffTitle':  'GPS is off',
+  'duty.gpsOffBody':   'Turn on location so you keep getting nearby orders',
+  'duty.batteryTitle': 'Stay online in the background',
+  'duty.batteryMsg':   'To keep getting orders when the screen is off, open Battery on the next screen and choose "Allow background activity" / "Unrestricted" (turn on Autostart too if your phone shows it).',
+  'duty.batteryLater': 'Later',
+  'duty.batteryAllow': 'Open Settings',
 };
 
 export default en;

@@ -135,6 +135,11 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
+    // Rider duty foreground location service (com.hireon.duty) — Fused Location
+    // (geolocation library jaisa version). Firebase ID token reflection se — firebase-auth
+    // Kotlin 2.3 se bani hai, app Kotlin 2.1 par compile hota hai.
+    implementation("com.google.android.gms:play-services-location:21.0.1")
+
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {

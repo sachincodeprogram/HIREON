@@ -27,6 +27,7 @@ import notifee, { EventType } from '@notifee/react-native';
 import { registerRiderPush, subscribePushTokenRefresh } from '../../services/pushService';
 import { cancelOrderRing, RING_WINDOW_MS } from '../../services/orderRingNotification';
 import { requestLocationPermission, getCurrentPosition } from '../../services/locationService';
+import { startDutyTracking, stopDutyTracking, onDutyLocation, promptBatteryOptimizationOnce } from '../../services/dutyTrackingService';
 import { getSavedRingtoneId } from '../../services/ringtoneService';
 import { getRingtoneById, DEFAULT_RINGTONE_ID } from '../../constants/ringtones';
 import apiClient from '../../services/apiClient';
@@ -262,9 +263,16 @@ const RiderDashboard = () => {
         Geolocation.clearWatch(locationWatchId.current);
         locationWatchId.current = null;
       }
+      // Duty OFF — foreground service + notification band
+      stopDutyTracking();
       return;
     }
-    requestLocationPermission().then(status => {
+    let cancelled = false;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    // Map ke liye rider ki position — foreground service ke har fix se
+    const offDutyLoc = onDutyLocation(c => setRiderPos(c));
+    requestLocationPermission().then(async status => {
+      if (cancelled) return;
       if (status !== 'granted') {
         // Bina location ke bhi order milenge (backend fallback), par rider ko
         // batao — warna use pata hi nahi chalta ki GPS share nahi ho raha.
@@ -274,6 +282,16 @@ const RiderDashboard = () => {
         );
         return;
       }
+      // Ola/Uber jaisa: foreground location service — screen off / background /
+      // app swipe par bhi GPS (har 30s) + socket chalta rahe. Yeh service hi
+      // location backend ko bhejti hai; dashboard sirf map ke liye sunta hai.
+      if (await startDutyTracking()) {
+        if (!cancelled) promptBatteryOptimizationOnce();
+        return;
+      }
+      if (cancelled) return;
+      // Fallback (iOS / service start na ho saki): purana in-app tracking —
+      // sirf app khuli rehne tak.
       // Turant ek fix backend ko bhejo taaki order aane se pehle hi server ko
       // pata ho rider kahan hai (radius dispatch isi pe depend karta hai).
       getCurrentPosition()
@@ -292,16 +310,20 @@ const RiderDashboard = () => {
         () => {},
         { enableHighAccuracy: true, distanceFilter: 30, interval: 6000, fastestInterval: 4000 },
       );
+      // distanceFilter ki wajah se khade rider ka update nahi jaata — har 30s
+      // taaza fix bhejo taaki admin/dispatch ko rider live dikhe.
+      heartbeat = setInterval(() => {
+        getCurrentPosition()
+          .then(c => apiClient.post('/rider/location', { lat: c.lat, lng: c.lng, heading: 0 }).catch(() => {}))
+          .catch(() => {});
+      }, 30_000);
     });
-    // distanceFilter ki wajah se khade rider ka update nahi jaata — har minute
-    // last fix dobara bhejo taaki admin/dispatch ko rider live dikhe.
-    const heartbeat = setInterval(() => {
-      getCurrentPosition()
-        .then(c => apiClient.post('/rider/location', { lat: c.lat, lng: c.lng, heading: 0 }).catch(() => {}))
-        .catch(() => {});
-    }, 60_000);
+    // Note: unmount par service band NAHI karte — app swipe/screen off par bhi
+    // duty chalti rahe. Band sirf duty OFF, logout ya account block par.
     return () => {
-      clearInterval(heartbeat);
+      cancelled = true;
+      offDutyLoc();
+      if (heartbeat) clearInterval(heartbeat);
       if (locationWatchId.current !== null) {
         Geolocation.clearWatch(locationWatchId.current);
         locationWatchId.current = null;

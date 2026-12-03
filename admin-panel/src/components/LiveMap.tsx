@@ -5,15 +5,17 @@ import { DARK_STYLE, LIGHT_STYLE, loadGoogleMaps, mapsAuthFailed, markerSvg, onM
 import { ago } from '../format'
 import MapSearch from './MapSearch'
 
-const STALE_MS = 5 * 60_000
+// Backend adminController LIVE_STALE_MS jaisa hi — dono jagah ek hi rule.
+const STALE_MS = 2 * 60_000
 const DEFAULT_CENTER = { lat: 28.4744, lng: 77.504 } // Greater Noida
 
 export type RiderState = 'available' | 'busy' | 'stale'
-// Rider app location tabhi bhejta hai jab rider ~30 m hile — ek jagah khade online
-// rider ki location purani dikhti hai. Socket connected ho to wo live hi hai, stale mat maano.
+// Rider app ki duty foreground service har 30s location bhejti hai (khade rider ki
+// bhi, screen off par bhi). 2 min se update nahi = force stop / internet ya GPS
+// band — socket connected ho tab bhi stale (GPS band par socket zinda rehta hai).
 export const riderState = (r: LiveRider, busy: boolean): RiderState => {
   if (!r.location) return 'stale'
-  if (!r.connected && Date.now() - new Date(r.location.updatedAt).getTime() > STALE_MS) return 'stale'
+  if (Date.now() - new Date(r.location.updatedAt).getTime() > STALE_MS) return 'stale'
   return busy ? 'busy' : 'available'
 }
 const COLORS: Record<RiderState, string> = { available: '#0ca30c', busy: '#2a78d6', stale: '#8790a3' }

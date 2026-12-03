@@ -18,6 +18,7 @@ import { setProfile, clearAuth } from '../store/slices/authSlice';
 import { getMyProfile } from '../services/authService';
 import { getDevPhone, onAccountBlocked } from '../services/apiClient';
 import { disconnectSocket } from '../services/socketService';
+import { stopDutyTracking } from '../services/dutyTrackingService';
 import type { RootState } from '../store';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -61,6 +62,13 @@ const RootNavigator = () => {
   // Profile edit par _id wahi rehta hai, isliye tab reconnect nahi hota.
   const profileId = profile?._id;
   useEffect(() => () => disconnectSocket(), [profileId]);
+
+  // Rider ki duty foreground service (GPS notification) logout / account block
+  // par band karo. Unmount cleanup me NAHI — app swipe par React tree unmount
+  // hota hai, tab bhi duty chalti rehni chahiye.
+  useEffect(() => {
+    if (role !== 'rider' || blocked) stopDutyTracking();
+  }, [role, blocked]);
 
   // App chalte-chalte admin ne block kiya (API 403 / socket reject) — profile dobara
   // lao; isBlocked true aate hi "Account blocked" screen khul jaati hai.

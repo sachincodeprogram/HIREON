@@ -625,6 +625,17 @@ const hi: Partial<Record<keyof typeof en, string>> = {
   'active.stopDeliveredMsg': 'अब अगले ड्रॉप पर जाएँ।',
   'active.finalDrop': 'आखिरी ड्रॉप',
   'active.dropsProgress': '{done}/{total} ड्रॉप पूरे',
+  // ── Duty foreground service ──
+  'duty.channelName':  'ड्यूटी स्टेटस',
+  'duty.channelDesc':  'ड्यूटी पर रहते हुए और लाइव लोकेशन शेयर होते समय दिखता है',
+  'duty.notifTitle':   'आप ऑनलाइन हैं',
+  'duty.notifBody':    'ऑर्डर मिल रहे हैं · लाइव लोकेशन शेयर हो रही है',
+  'duty.gpsOffTitle':  'GPS बंद है',
+  'duty.gpsOffBody':   'आस-पास के ऑर्डर मिलते रहें, इसके लिए लोकेशन चालू करें',
+  'duty.batteryTitle': 'बैकग्राउंड में ऑनलाइन रहें',
+  'duty.batteryMsg':   'स्क्रीन बंद होने पर भी ऑर्डर मिलते रहें, इसके लिए अगली स्क्रीन पर Battery खोलें और "Allow background activity" / "Unrestricted" चुनें (फ़ोन में Autostart दिखे तो उसे भी चालू करें)।',
+  'duty.batteryLater': 'बाद में',
+  'duty.batteryAllow': 'सेटिंग्स खोलें',
 };
 
 export default hi;

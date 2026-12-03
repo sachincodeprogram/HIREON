@@ -58,7 +58,7 @@ export interface User {
   vehicleType?: string
   vehicleNumber?: string
   isOnline?: boolean
-  /** Backend ka presence: duty ON + (socket connected ya 5 min ke andar GPS) — Live map wala rule */
+  /** Backend ka presence: duty ON + 2 min ke andar GPS aaya — Live map wala rule */
   live?: boolean
   /** Rider ki aakhri GPS location kab aayi */
   lastSeenAt?: string | null
