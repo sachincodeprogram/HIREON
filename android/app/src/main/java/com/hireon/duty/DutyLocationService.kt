@@ -14,6 +14,8 @@ import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.location.Location
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -71,8 +73,28 @@ class DutyLocationService : Service() {
     private const val HEARTBEAT_GAP_MS = 25_000L   // itni der me kuch nahi gaya to zaroor bhejo
     private const val MOVE_POST_M = 30f            // itna hile to jaldi bhejo (10s gap ke saath)
 
+    // Trip mode — rider ke paas active order (pickup/delivery ke raaste me).
+    // Customer live map par rider smooth chale (Uber/Porter jaisa), screen
+    // lock ho tab bhi: har ~5s fix, 15m hile to 4s me hi bhejo.
+    private const val TRIP_INTERVAL_MS = 5_000L
+    private const val TRIP_FASTEST_MS = 3_000L
+    private const val TRIP_HEARTBEAT_GAP_MS = 15_000L
+    private const val TRIP_MOVE_POST_M = 15f
+    private const val TRIP_MIN_GAP_MS = 4_000L
+    private const val KEY_TRIP = "tripMode"
+
     @Volatile var isRunning = false
       private set
+
+    // Chalti service ka instance — trip mode badalne ke liye (same process)
+    @Volatile private var instance: DutyLocationService? = null
+
+    /** Active order shuru/khatam — location ki raftaar badlo. Service band ho to sirf yaad rakho. */
+    fun setTripMode(ctx: Context, on: Boolean) {
+      ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_TRIP, on).apply()
+      val svc = instance ?: return
+      android.os.Handler(Looper.getMainLooper()).post { svc.applyTripMode(on) }
+    }
 
     /** JS ko location/state events — DutyLocationModule set karta hai. */
     @Volatile var eventSink: ((String, Map<String, Any>) -> Unit)? = null
@@ -108,6 +130,27 @@ class DutyLocationService : Service() {
   private var lastPosted: Location? = null
   private var gpsState = "ok" // ok | off
   private var updatesOn = false
+  private var tripMode = false
+  private var lastFix: Location? = null
+  // Pichla POST fail hua (internet band) — network lautte hi turant dobara
+  @Volatile private var postFailed = false
+  private var netCallbackOn = false
+
+  // Internet wapas aaya — agle 30s fix ka intezaar mat karo, taaza fix abhi
+  // bhejo taaki admin/dispatch me rider turant "live" ho jaaye.
+  private val netCallback = object : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) {
+      if (!postFailed) return
+      android.os.Handler(Looper.getMainLooper()).post {
+        val fix = lastFix ?: return@post
+        if (isRunning && gpsState == "ok" && System.currentTimeMillis() - fix.time < 60_000) {
+          lastPostAt = System.currentTimeMillis()
+          lastPosted = fix
+          post(fix)
+        }
+      }
+    }
+  }
 
   private val callback = object : LocationCallback() {
     override fun onLocationResult(result: LocationResult) {
@@ -165,8 +208,16 @@ class DutyLocationService : Service() {
       return START_NOT_STICKY
     }
     isRunning = true
+    instance = this
     if (!updatesOn) {
+      tripMode = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_TRIP, false)
       requestUpdates()
+      if (!netCallbackOn) {
+        try {
+          (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(netCallback)
+          netCallbackOn = true
+        } catch (e: Exception) { Log.w(TAG, "net callback failed: ${e.message}") }
+      }
       ContextCompat.registerReceiver(
         this, providersReceiver, IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
         ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -178,8 +229,8 @@ class DutyLocationService : Service() {
 
   @SuppressLint("MissingPermission")
   private fun requestUpdates() {
-    val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, INTERVAL_MS)
-      .setMinUpdateIntervalMillis(FASTEST_MS)
+    val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, if (tripMode) TRIP_INTERVAL_MS else INTERVAL_MS)
+      .setMinUpdateIntervalMillis(if (tripMode) TRIP_FASTEST_MS else FASTEST_MS)
       .setMinUpdateDistanceMeters(0f) // khade rider ka bhi har 30s update
       .setWaitForAccurateLocation(false)
       .build()
@@ -199,11 +250,16 @@ class DutyLocationService : Service() {
   private fun onLocation(loc: Location) {
     if (!isRunning) return
     setGpsState("ok")
+    lastFix = loc
     emit("dutyLocation", mapOf("lat" to loc.latitude, "lng" to loc.longitude))
     val now = System.currentTimeMillis()
     val since = now - lastPostAt
     val moved = lastPosted?.distanceTo(loc) ?: Float.MAX_VALUE
-    if (since >= HEARTBEAT_GAP_MS || (moved >= MOVE_POST_M && since >= FASTEST_MS)) {
+    val gap = if (tripMode) TRIP_HEARTBEAT_GAP_MS else HEARTBEAT_GAP_MS
+    val moveM = if (tripMode) TRIP_MOVE_POST_M else MOVE_POST_M
+    val minGap = if (tripMode) TRIP_MIN_GAP_MS else FASTEST_MS
+    // Pichla POST fail hua ho to is fix par turant retry (internet lautne par)
+    if (since >= gap || (moved >= moveM && since >= minGap) || (postFailed && since >= minGap)) {
       lastPostAt = now
       lastPosted = loc
       post(loc)
@@ -231,12 +287,15 @@ class DutyLocationService : Service() {
           .post(body)
           .build()
         http.newCall(req).execute().use { res ->
+          // 5xx (server so raha / cold start) = retry layak; 4xx nahi
+          postFailed = res.code >= 500
           if (!res.isSuccessful) Log.w(TAG, "location POST ${res.code}")
           // Admin ne account block kiya — duty band (JS "Account blocked" screen dikhata hai)
           if (res.code == 403) stop(applicationContext)
         }
       } catch (e: Exception) {
-        Log.w(TAG, "location POST failed: ${e.message}") // internet band — agla fix dobara try karega
+        postFailed = true
+        Log.w(TAG, "location POST failed: ${e.message}") // internet band — network lautte hi / agle fix par retry
       } finally {
         if (wl.isHeld) wl.release()
       }
@@ -320,27 +379,42 @@ class DutyLocationService : Service() {
       .build()
   }
 
-  private fun shutdown() {
-    isRunning = false
+  /** Active order shuru/khatam — sirf location request ki raftaar badlo. */
+  fun applyTripMode(on: Boolean) {
+    if (tripMode == on) return
+    tripMode = on
+    if (!isRunning || !updatesOn) return
+    fused.removeLocationUpdates(callback)
+    requestUpdates()
+    Log.i(TAG, "trip mode ${if (on) "ON (5s)" else "OFF (30s)"}")
+  }
+
+  private fun releaseTracking() {
+    if (instance === this) instance = null
     if (updatesOn) {
       fused.removeLocationUpdates(callback)
       try { unregisterReceiver(providersReceiver) } catch (_: Exception) { }
       updatesOn = false
     }
+    if (netCallbackOn) {
+      try {
+        (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(netCallback)
+      } catch (_: Exception) { }
+      netCallbackOn = false
+    }
+  }
+
+  private fun shutdown() {
+    isRunning = false
+    releaseTracking()
     emit("dutyState", mapOf("running" to false, "gps" to gpsState))
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf()
   }
 
   override fun onDestroy() {
-    if (isRunning || updatesOn) {
-      isRunning = false
-      if (updatesOn) {
-        fused.removeLocationUpdates(callback)
-        try { unregisterReceiver(providersReceiver) } catch (_: Exception) { }
-        updatesOn = false
-      }
-    }
+    isRunning = false
+    releaseTracking()
     io.shutdown()
     super.onDestroy()
   }

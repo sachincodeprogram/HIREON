@@ -62,6 +62,13 @@ class DutyLocationModule(private val ctx: ReactApplicationContext) : ReactContex
     promise.resolve(true)
   }
 
+  /** Active order chal raha hai — location 5s wali (customer live map smooth). */
+  @ReactMethod
+  fun setTripMode(on: Boolean, promise: Promise) {
+    DutyLocationService.setTripMode(ctx, on)
+    promise.resolve(true)
+  }
+
   @ReactMethod
   fun isRunning(promise: Promise) {
     promise.resolve(DutyLocationService.isRunning)

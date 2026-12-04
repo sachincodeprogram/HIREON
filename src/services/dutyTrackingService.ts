@@ -31,6 +31,7 @@ import { Coordinates } from '../types';
 type DutyNative = {
   start(config: Record<string, string | null>): Promise<boolean>;
   stop(): Promise<boolean>;
+  setTripMode?(on: boolean): Promise<boolean>;
   isRunning(): Promise<boolean>;
   isIgnoringBatteryOptimizations(): Promise<boolean>;
   openAppSettings(): Promise<boolean>;
@@ -100,6 +101,15 @@ export const startDutyTracking = async (): Promise<boolean> => {
     console.warn('[DUTY] foreground service start failed:', (e as Error)?.message);
     return false;
   }
+};
+
+/**
+ * Active order (pickup/delivery ke raaste me) — service har ~5s location bheje
+ * taaki customer ke live map par rider smooth chale, screen lock par bhi
+ * (Uber/Porter jaisa). Order khatam/cancel par wapas 30s. Safe to call anytime.
+ */
+export const setDutyTripMode = (on: boolean): void => {
+  Native?.setTripMode?.(on).catch(() => {});
 };
 
 /** Duty OFF / logout / account block — service aur tracking band. Safe to call anytime. */

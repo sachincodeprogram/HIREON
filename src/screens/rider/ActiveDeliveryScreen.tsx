@@ -16,6 +16,7 @@ import { getOrderById, confirmPickup, confirmDelivery, deliverStop } from '../..
 import { requestLocationPermission, getCurrentPosition } from '../../services/locationService';
 import { fetchRoute } from '../../services/routeService';
 import apiClient from '../../services/apiClient';
+import { setDutyTripMode } from '../../services/dutyTrackingService';
 import Button       from '../../components/common/Button';
 import StatusBadge  from '../../components/common/StatusBadge';
 import SwipeToConfirm from '../../components/common/SwipeToConfirm';
@@ -226,6 +227,16 @@ const ActiveDeliveryScreen = () => {
       if (locationWatchId.current !== null) Geolocation.clearWatch(locationWatchId.current);
     };
   }, [orderId, dispatch]);
+
+  // Order chal raha hai (accept → deliver) to duty service 5s wali location
+  // bheje — screen lock ho tab bhi customer ke map par rider smooth chale.
+  // Delivered / cancelled / screen band → wapas 30s (battery bachao).
+  const tripLive = !!order && ['accepted', 'picked_up', 'in_transit'].includes(order.status);
+  useEffect(() => {
+    if (!tripLive) return;
+    setDutyTripMode(true);
+    return () => setDutyTripMode(false);
+  }, [tripLive]);
 
   // Customer ne cancel kar diya (live socket event, reconnect refetch ya screen
   // khulte waqt) — GPS band karo, route hatao, rider ko alert do. Ab is order
