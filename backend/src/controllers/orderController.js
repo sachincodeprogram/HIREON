@@ -12,6 +12,7 @@ const { walletMinBalancePaise } = require('../utils/commission');
 const { getRazorpay } = require('../utils/razorpay');
 const { settleDelivery } = require('../utils/deliverOrder');
 const { istStarts } = require('../utils/istTime');
+const { otpLocked, otpFailed, otpPassed } = require('../utils/otpGuard');
 
 const genOtp = () => Math.floor(1000 + Math.random() * 9000).toString();
 
@@ -332,6 +333,14 @@ const acceptOrder = async (req, res) => {
       return res.status(400).json(error('Payment pending — customer ne abhi pay nahi kiya'));
     }
 
+    // Ek waqt ek order — app ek hi active order dikhati hai; doosra accept
+    // ho jaata to woh rider ki screen se gum ho jaata (customer intezaar karta).
+    const busy = await Order.exists({
+      rider: req.user._id,
+      status: { $in: ['accepted', 'picked_up', 'in_transit'] },
+    });
+    if (busy) return res.status(400).json(error('Finish your current delivery before accepting a new order'));
+
     // COD order me pura cash rider ke paas jaata hai — commission baad me
     // wallet se debit hogi. Agar wallet already floor se neeche hai to naya
     // COD order accept nahi karne dena jab tak recharge na ho.
@@ -394,7 +403,10 @@ const confirmPickup = async (req, res) => {
     const order = await Order.findById(req.params.id);
     if (!order) return res.status(404).json(error('Order not found'));
     if (order.rider?.toString() !== req.user._id.toString()) return res.status(403).json(error('Not your order'));
-    if (order.pickupOtp !== otp) return res.status(400).json(error('Invalid OTP'));
+    const pickLock = otpLocked(order._id, 'pickup');
+    if (pickLock) return res.status(429).json(error(pickLock));
+    if (order.pickupOtp !== String(otp ?? '')) { otpFailed(order._id, 'pickup'); return res.status(400).json(error('Invalid OTP')); }
+    otpPassed(order._id, 'pickup');
     if (order.status === 'cancelled') return res.status(400).json(error('Order was cancelled'));
 
     // Idempotent + atomic: sirf 'accepted' se 'picked_up'. Retry/duplicate request
@@ -428,7 +440,10 @@ const confirmDelivery = async (req, res) => {
     const found = await Order.findById(req.params.id);
     if (!found) return res.status(404).json(error('Order not found'));
     if (found.rider?.toString() !== req.user._id.toString()) return res.status(403).json(error('Not your order'));
-    if (found.deliveryOtp !== otp) return res.status(400).json(error('Invalid OTP'));
+    const dropLock = otpLocked(found._id, 'delivery');
+    if (dropLock) return res.status(429).json(error(dropLock));
+    if (found.deliveryOtp !== String(otp ?? '')) { otpFailed(found._id, 'delivery'); return res.status(400).json(error('Invalid OTP')); }
+    otpPassed(found._id, 'delivery');
     if (found.status === 'cancelled') return res.status(400).json(error('Order was cancelled'));
     // Multi-stop: final drop tabhi jab saare beech ke stops deliver ho chuke hon
     const pendingStop = (found.stops || []).findIndex(s => s.status !== 'delivered');
@@ -462,7 +477,10 @@ const deliverStop = async (req, res) => {
     if (!['picked_up', 'in_transit'].includes(order.status)) return res.status(400).json(error('Pick up the parcel first'));
     const firstPending = order.stops.findIndex(s => s.status !== 'delivered');
     if (firstPending !== index) return res.status(400).json(error(`Deliver stop ${firstPending + 1} first`));
-    if (stop.otp !== otp) return res.status(400).json(error('Invalid OTP'));
+    const stopLock = otpLocked(order._id, `stop${index}`);
+    if (stopLock) return res.status(429).json(error(stopLock));
+    if (stop.otp !== otp) { otpFailed(order._id, `stop${index}`); return res.status(400).json(error('Invalid OTP')); }
+    otpPassed(order._id, `stop${index}`);
 
     // Atomic: sirf tab jab ye stop abhi bhi pending ho (double-tap par ek hi baar)
     const updated = await Order.findOneAndUpdate(
@@ -618,32 +636,40 @@ const cancelOrder = async (req, res) => {
     }
 
     // Body ke bina cancel (empty POST) par req.body undefined hota hai — 500 mat do.
-    const note = req.body?.note || '';
-    order.status          = 'cancelled';
-    order.cancelledBy     = req.user.role;
-    order.cancellationNote = note;
-    order.timeline.push({ status: 'cancelled', note: note || 'Order cancelled' });
-    await order.save();
+    const note = String(req.body?.note || '').slice(0, 300);
+    // Atomic: sirf tab jab order ABHI bhi pending/accepted ho. Pehle load + save
+    // tha — customer ke cancel aur rider ke pickup-OTP ek saath aate to save()
+    // picked_up order ko 'cancelled' bana deta (parcel rider ke haath me), ya
+    // usi pal accept hua order customer ki taraf se cancel hokar rider ko atka deta.
+    const cancelled = await Order.findOneAndUpdate(
+      { _id: order._id, status: { $in: cancellableStatuses } },
+      {
+        $set:  { status: 'cancelled', cancelledBy: req.user.role, cancellationNote: note },
+        $push: { timeline: { status: 'cancelled', note: note || 'Order cancelled' } },
+      },
+      { returnDocument: 'after' }
+    );
+    if (!cancelled) return res.status(400).json(error('Cannot cancel at this stage'));
     // cancel ho gaya — dispatch roko aur jin riders ki ring baj rahi hai band karo
-    withdrawDispatch(order._id, 'cancelled');
+    withdrawDispatch(cancelled._id, 'cancelled');
 
-    req.io?.to(order._id.toString()).emit('order_update', { status: 'cancelled' });
+    req.io?.to(cancelled._id.toString()).emit('order_update', { status: 'cancelled' });
 
     // Assigned rider ko FCM push bhi — app band/background ho to socket event
     // nahi milta. Rider ne khud cancel kiya ho to push ki zaroorat nahi.
     // Fire-and-forget: push fail ho to bhi cancel response par asar nahi.
-    if (order.rider && req.user.role !== 'rider') {
-      User.findById(order.rider).select('fcmToken').then(rider => {
+    if (cancelled.rider && req.user.role !== 'rider') {
+      User.findById(cancelled.rider).select('fcmToken').then(rider => {
         if (!rider?.fcmToken) return;
-        sendCancelPush(rider.fcmToken, order).then(result => {
+        sendCancelPush(rider.fcmToken, cancelled).then(result => {
           if (result === 'invalid-token') {
-            User.updateOne({ _id: order.rider }, { fcmToken: '' }).catch(() => {});
+            User.updateOne({ _id: cancelled.rider }, { fcmToken: '' }).catch(() => {});
           }
         }).catch(() => {});
       }).catch(() => {});
     }
 
-    res.json(success('Order cancelled', order));
+    res.json(success('Order cancelled', cancelled));
   } catch (err) {
     res.status(500).json(error(err.message));
   }

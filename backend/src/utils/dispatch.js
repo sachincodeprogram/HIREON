@@ -16,6 +16,8 @@ const NO_RIDER_MS = 270000;
 // Aakhri tier ka radius — isse door (ya isse pehle ki tier me unknown-location)
 // rider ko order kabhi nahi jaana chahiye.
 const MAX_RADIUS_KM = TIERS[TIERS.length - 1].radiusKm;
+// Rider in me se kisi order par ho to "busy" — naya order nahi
+const ACTIVE_STATUSES = ['accepted', 'picked_up', 'in_transit'];
 
 // orderId(string) -> { timers: NodeJS.Timeout[], notified: Set<riderId>,
 //   declined: Set<riderId>, tierIdx, ctx: { io, onlineRiders, id, pickup, payload } }
@@ -83,8 +85,17 @@ const notifyTier = async (io, onlineRiders, { id, pickup, payload }, radiusKm, e
   const fresh = await Order.findById(id).select('status');
   if (!fresh || fresh.status !== 'pending') { cancelDispatch(id); return; }
 
-  const riders = await User.find({ role: 'rider', isOnline: true, isBlocked: { $ne: true } })
+  const allRiders = await User.find({ role: 'rider', isOnline: true, isBlocked: { $ne: true } })
     .select('_id fcmToken').lean();
+  if (allRiders.length === 0) return;
+  // Jo rider abhi kisi order ki delivery kar raha hai use naye order ki ring
+  // mat bhejo (Ola/Uber jaisa ek waqt ek order) — pehle delivery ke beech me
+  // ring bajti thi aur accept karne par app doosra order dikha hi nahi paati.
+  const busy = new Set((await Order.distinct('rider', {
+    rider: { $in: allRiders.map((r) => r._id) },
+    status: { $in: ACTIVE_STATUSES },
+  })).map(String));
+  const riders = allRiders.filter((r) => !busy.has(r._id.toString()));
   if (riders.length === 0) return;
 
   const locs = await RiderLocation.find({ rider: { $in: riders.map((r) => r._id) } }).lean();
