@@ -96,7 +96,10 @@ export default function LiveMap({ riders, orders, selected, onSelectOrder, theme
       m.setTitle(r.name)
       google.maps.event.clearListeners(m, 'click')
       m.addListener('click', () => {
-        const status = st === 'stale' ? 'Location not updated recently' : (st === 'busy' ? 'On a delivery' : 'Available') + (r.connected ? ' · app connected' : '')
+        // Stale = duty ON par 2 min se GPS nahi — app band / GPS ya internet off. Ops ko wajah + kitni der se, dono dikhao.
+        const status = st === 'stale'
+          ? 'No GPS for ' + esc(ago(r.location!.updatedAt).replace(' ago', '')) + ' — app closed, or GPS / internet off'
+          : (st === 'busy' ? 'On a delivery' : 'Available') + (r.connected ? ' · app connected' : '')
         info.current?.setContent(
           '<div class="map-info"><div class="map-info-title">' + esc(r.name) + '</div>' +
           '<div class="map-info-sub">' + esc([r.vehicleType, r.vehicleNumber].filter(Boolean).join(' · ') || 'Rider') + '</div>' +
