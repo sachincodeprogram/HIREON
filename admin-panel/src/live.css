@@ -270,3 +270,8 @@
 .deliver-cta { border-color: color-mix(in srgb, var(--good) 35%, var(--border)); background: var(--good-soft); }
 .deliver-cta svg { color: var(--good); }
 .deliver-cta:hover { border-color: var(--good); }
+
+/* Live tracking → Riders tab: status chip (map legend jaise rang) */
+.rider-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text-2, inherit); }
+.rider-state i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.live-item:disabled { cursor: default; opacity: .7; }

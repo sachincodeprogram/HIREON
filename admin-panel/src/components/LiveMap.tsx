@@ -18,12 +18,14 @@ export const riderState = (r: LiveRider, busy: boolean): RiderState => {
   if (Date.now() - new Date(r.location.updatedAt).getTime() > STALE_MS) return 'stale'
   return busy ? 'busy' : 'available'
 }
-const COLORS: Record<RiderState, string> = { available: '#0ca30c', busy: '#2a78d6', stale: '#8790a3' }
+export const COLORS: Record<RiderState, string> = { available: '#0ca30c', busy: '#2a78d6', stale: '#8790a3' }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 
-export default function LiveMap({ riders, orders, selected, onSelectOrder, theme }: {
+export default function LiveMap({ riders, orders, selected, onSelectOrder, theme, focusRider }: {
   riders: LiveRider[]; orders: Order[]; selected: Order | null; onSelectOrder: (id: string) => void; theme: 'light' | 'dark'
+  /** Riders list se click — map us rider par zoom karke uska popup khole (n har click par badhta hai) */
+  focusRider?: { id: string; n: number } | null
 }) {
   const el = useRef<HTMLDivElement>(null)
   const map = useRef<google.maps.Map | null>(null)
@@ -92,7 +94,7 @@ export default function LiveMap({ riders, orders, selected, onSelectOrder, theme
       }
       m.setPosition({ lat: r.location.lat, lng: r.location.lng })
       m.setIcon(icon)
-      m.setZIndex(isSel ? 1000 : st === 'busy' ? 500 : 100)
+      m.setZIndex(isSel ? 1000 : st === 'busy' ? 500 : st === 'available' ? 300 : 50)
       m.setTitle(r.name)
       google.maps.event.clearListeners(m, 'click')
       m.addListener('click', () => {
@@ -158,14 +160,31 @@ export default function LiveMap({ riders, orders, selected, onSelectOrder, theme
   const fittedAll = useRef(false)
   useEffect(() => {
     if (!ready || !map.current || selected || fittedAll.current) return
-    const pts = riders.filter(r => r.location).map(r => ({ lat: r.location!.lat, lng: r.location!.lng }))
+    // Pehle sirf live (2 min ke andar GPS) riders + active orders par fit — 2-3 din purane
+    // GPS wale riders door bikhre hote hain, unhe milane se map itna zoom-out hota tha ki
+    // online rider dikhta hi nahi tha. Koi live na ho tab hi sab par fit.
+    const live = riders.filter(r => r.location && riderState(r, false) !== 'stale')
+    const pts = (live.length ? live : riders.filter(r => r.location)).map(r => ({ lat: r.location!.lat, lng: r.location!.lng }))
+    if (live.length) orders.forEach(o => { if (o.pickup?.coordinates) pts.push(o.pickup.coordinates) })
     if (!pts.length) return
     const b = new google.maps.LatLngBounds()
     pts.forEach(x => b.extend(x))
     map.current.fitBounds(b, 80)
     if ((map.current.getZoom() ?? 12) > 14) map.current.setZoom(14)
     fittedAll.current = true
-  }, [riders, selected, ready])
+  }, [riders, orders, selected, ready])
+
+  // Riders list se click — us rider par zoom + popup
+  useEffect(() => {
+    if (!ready || !map.current || !focusRider) return
+    const r = riders.find(x => x._id === focusRider.id)
+    const m = riderMarkers.current.get(focusRider.id)
+    if (!r?.location || !m) return
+    map.current.panTo({ lat: r.location.lat, lng: r.location.lng })
+    if ((map.current.getZoom() ?? 12) < 15) map.current.setZoom(15)
+    google.maps.event.trigger(m, 'click')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRider, ready])
 
   return (
     <div className="livemap">

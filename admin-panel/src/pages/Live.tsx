@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, ApiError, type LiveData, type Order } from '../api'
+import { api, ApiError, type LiveData, type LiveRider, type Order } from '../api'
 import { useAuth } from '../auth'
 import { useDetail } from '../nav'
 import { ago, dateTime, money, num, orderFare, statusLabel } from '../format'
 import { etaMinutes, kmBetween } from '../maps'
-import LiveMap, { riderState } from '../components/LiveMap'
+import LiveMap, { COLORS, riderState, type RiderState } from '../components/LiveMap'
 import { Avatar, CopyButton, ErrorBox, Segmented, StatusBadge } from '../components/ui'
 import { IconChevronLeft, IconExternal, IconPin, IconRefresh, IconSearch, IconX } from '../components/icons'
 
 const POLL_MS = 10_000
-type Tab = 'all' | 'searching' | 'to_pickup' | 'to_drop'
+type Tab = 'all' | 'searching' | 'to_pickup' | 'to_drop' | 'riders'
 type Lang = 'en' | 'hi'
 
-const tabOf = (o: Order): Tab =>
+const tabOf = (o: Order): Exclude<Tab, 'riders'> =>
   o.status === 'pending' ? 'searching' : o.status === 'accepted' ? 'to_pickup' : 'to_drop'
 
 interface Progress { km: number | null; eta: number | null; target: 'pickup' | 'drop' | null; fresh: boolean; updatedAt?: string }
@@ -58,6 +58,7 @@ export default function Live() {
   const [q, setQ] = useState('')
   const [lang, setLang] = useState<Lang>('en')
   const [, tick] = useState(0)
+  const [focusRider, setFocusRider] = useState<{ id: string; n: number } | null>(null)
   const busy = useRef(false)
   const theme = (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light') as 'light' | 'dark'
 
@@ -102,8 +103,16 @@ export default function Live() {
   const riders = data?.riders ?? []
   const available = riders.filter(r => r.isOnline && !r.isBlocked && riderState(r, false) === 'available' && !busyRiderIds.has(r._id)).length
   const staleCount = riders.filter(r => riderState(r, false) === 'stale').length
+  // On-duty riders — live pehle (available, phir delivery par), phir purane GPS wale (naya pehle)
+  const stateOf = (r: LiveRider): RiderState => riderState(r, busyRiderIds.has(r._id))
+  const rank: Record<RiderState, number> = { available: 0, busy: 1, stale: 2 }
+  const gpsAt = (r: LiveRider) => (r.location ? new Date(r.location.updatedAt).getTime() : 0)
+  const liveRiders = riders.filter(r => stateOf(r) !== 'stale').length
 
   const needle = q.trim().toLowerCase()
+  const riderList = riders
+    .filter(r => !needle || [r.name, r.phone, r.vehicleNumber].some(v => v?.toLowerCase().includes(needle)))
+    .sort((a, b) => rank[stateOf(a)] - rank[stateOf(b)] || gpsAt(b) - gpsAt(a))
   const list = orders.filter(o => (tab === 'all' || tabOf(o) === tab) &&
     (!needle || [o.orderId, o.customer?.name, o.customer?.phone, o.rider?.name, o.rider?.phone].some(v => v?.toLowerCase().includes(needle))))
 
@@ -138,13 +147,42 @@ export default function Live() {
                   { value: 'searching', label: 'Finding', count: counts.searching },
                   { value: 'to_pickup', label: 'To pickup', count: counts.to_pickup },
                   { value: 'to_drop', label: 'To drop', count: counts.to_drop },
+                  { value: 'riders', label: 'Riders', count: liveRiders },
                 ]} />
                 <label className="search">
                   <IconSearch />
-                  <input placeholder="Order ID, customer, rider, phone…" value={q} onChange={e => setQ(e.target.value)} />
+                  <input placeholder={tab === 'riders' ? 'Rider name, phone, vehicle…' : 'Order ID, customer, rider, phone…'} value={q} onChange={e => setQ(e.target.value)} />
                   {q && <button className="search-clear" onClick={() => setQ('')} aria-label="Clear"><IconX /></button>}
                 </label>
               </div>
+              {tab === 'riders' ? (
+                <ul className="live-list">
+                  {riderList.map(r => {
+                    const st = stateOf(r)
+                    const label = st === 'available' ? 'Available' : st === 'busy' ? 'On delivery' : r.location ? 'No GPS for ' + ago(r.location.updatedAt).replace(' ago', '') : 'Never shared GPS'
+                    return (
+                      <li key={r._id}>
+                        <button className="live-item" disabled={!r.location} onClick={() => setFocusRider(f => ({ id: r._id, n: (f?.n ?? 0) + 1 }))}>
+                          <div className="live-item-top">
+                            <span className="strong">{r.name}</span>
+                            <span className="rider-state small"><i style={{ background: COLORS[st] }} />{label}</span>
+                          </div>
+                          <div className="live-item-meta muted small">
+                            <span>{[r.vehicleType, r.vehicleNumber].filter(Boolean).join(' · ') || 'Rider'}{r.phone ? ' · ' + r.phone : ''}</span>
+                            {st !== 'stale' && r.location && <span>GPS {ago(r.location.updatedAt)}</span>}
+                          </div>
+                        </button>
+                      </li>
+                    )
+                  })}
+                  {data && riderList.length === 0 && (
+                    <li className="live-empty">
+                      <div className="empty-title">{riders.length ? 'No matches' : 'No riders on duty'}</div>
+                      <div className="muted small">{riders.length ? 'Try another search.' : 'Riders appear here when they switch duty ON.'}</div>
+                    </li>
+                  )}
+                </ul>
+              ) : (
               <ul className="live-list">
                 {!data && Array.from({ length: 5 }, (_, i) => <li key={i} className="live-item"><span className="skeleton" /><span className="skeleton" style={{ width: '50%' }} /></li>)}
                 {list.map(o => {
@@ -179,10 +217,11 @@ export default function Live() {
                   </li>
                 )}
               </ul>
+              )}
             </>
           )}
         </aside>
-        <LiveMap riders={riders} orders={orders} selected={selected} onSelectOrder={id => select(id)} theme={theme} />
+        <LiveMap riders={riders} orders={orders} selected={selected} onSelectOrder={id => select(id)} theme={theme} focusRider={focusRider} />
       </div>
     </div>
   )
