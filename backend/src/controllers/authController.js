@@ -123,4 +123,35 @@ const deleteAccount = async (req, res) => {
   }
 };
 
-module.exports = { register, getMe, updateProfile, deleteAccount };
+// POST /api/v1/auth/fcm-token — kisi bhi role ka device push token.
+// Ek FCM token = ek phone. Ek hi phone par rider se logout karke customer se
+// login karo to purana token rider ke account par hi pada rehta tha — nateeja:
+// customer ke phone par naye order ki ring bajti thi. Isliye token jis user ne
+// abhi register kiya SIRF usi ke paas rahe: baaki sab accounts se hata do.
+const setFcmToken = async (req, res) => {
+  try {
+    const { fcmToken } = req.body;
+    if (!fcmToken || typeof fcmToken !== 'string') return res.status(400).json(error('fcmToken required'));
+    await User.updateMany({ fcmToken, _id: { $ne: req.user._id } }, { $set: { fcmToken: '' } });
+    await User.updateOne({ _id: req.user._id }, { $set: { fcmToken } });
+    res.json(success('FCM token saved'));
+  } catch (err) {
+    res.status(500).json(error(err.message));
+  }
+};
+
+// POST /api/v1/auth/logout — is device par ab koi push nahi: token hatao, aur
+// rider ho to duty OFF (logout ke baad bhi isOnline=true rehta tha, dispatch
+// use "online" maan ke order bhejta rehta tha).
+const logout = async (req, res) => {
+  try {
+    const updates = { fcmToken: '' };
+    if (req.user.role === 'rider') updates.isOnline = false;
+    await User.updateOne({ _id: req.user._id }, { $set: updates });
+    res.json(success('Logged out', null));
+  } catch (err) {
+    res.status(500).json(error(err.message));
+  }
+};
+
+module.exports = { register, getMe, updateProfile, deleteAccount, setFcmToken, logout };

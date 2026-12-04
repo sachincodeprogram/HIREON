@@ -4,6 +4,7 @@ import { KeyboardAwareScrollView } from '../../components/common/KeyboardAware';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { releasePushOnLogout } from '../../services/pushService';
 import auth from '@react-native-firebase/auth';
 import Sound from 'react-native-sound';
 import { COLORS } from '../../constants/api';
@@ -97,6 +98,7 @@ const RiderProfileScreen = () => {
       { text: t('common.cancel'), style: 'cancel' },
       {
         text: t('profile.logout'), style: 'destructive', onPress: async () => {
+          await releasePushOnLogout();
           clearDevPhone();
           try { await auth().signOut(); } catch {}
           dispatch(clearAuth());
@@ -120,6 +122,7 @@ const RiderProfileScreen = () => {
                   try {
                     setLoading(true);
                     await deleteAccount();
+                    await releasePushOnLogout();
                     clearDevPhone();
                     try { await auth().signOut(); } catch {}
                     dispatch(clearAuth());

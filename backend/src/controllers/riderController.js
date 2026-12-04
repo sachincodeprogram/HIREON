@@ -50,6 +50,9 @@ const updateFcmToken = async (req, res) => {
   try {
     const { fcmToken } = req.body;
     if (!fcmToken) return res.status(400).json(error('fcmToken required'));
+    // Yahi token kisi aur account (isi phone ka purana customer/rider login)
+    // par pada ho to hata do — ek phone ki ring sirf ek account ko.
+    await User.updateMany({ fcmToken, _id: { $ne: req.user._id } }, { $set: { fcmToken: '' } });
     await User.findByIdAndUpdate(req.user._id, { fcmToken });
     res.json(success('FCM token saved'));
   } catch (err) {

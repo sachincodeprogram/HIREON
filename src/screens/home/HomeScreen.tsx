@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { releasePushOnLogout } from '../../services/pushService';
 import auth from '@react-native-firebase/auth';
 import Navbar from '../../components/common/Navbar';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -27,6 +28,7 @@ const HomeScreen: React.FC<Props> = () => {
   const firstName = user?.displayName?.split(' ')[0] ?? 'User';
 
   const handleLogout = async () => {
+    await releasePushOnLogout();
     await auth().signOut();
   };
 

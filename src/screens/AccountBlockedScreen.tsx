@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, AppState, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { releasePushOnLogout } from '../services/pushService';
 import auth from '@react-native-firebase/auth';
 import { COLORS } from '../constants/api';
 import { SPACING, RADIUS, TYPE } from '../constants/theme';
@@ -52,6 +53,7 @@ const AccountBlockedScreen = () => {
   }, [checkStatus]);
 
   const handleLogout = async () => {
+    await releasePushOnLogout();
     clearDevPhone();
     try { await auth().signOut(); } catch {}
     dispatch(clearAuth());

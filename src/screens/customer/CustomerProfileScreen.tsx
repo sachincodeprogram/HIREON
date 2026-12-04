@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Alert, TouchableOpacity } from 'react-native';
 import { KeyboardAwareScrollView } from '../../components/common/KeyboardAware';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { releasePushOnLogout } from '../../services/pushService';
 import auth from '@react-native-firebase/auth';
 import { COLORS } from '../../constants/api';
 import useAppSelector from '../../hooks/useAppSelector';
@@ -51,6 +52,7 @@ const CustomerProfileScreen = () => {
       { text: t('common.cancel'), style: 'cancel' },
       {
         text: t('profile.logout'), style: 'destructive', onPress: async () => {
+          await releasePushOnLogout();
           clearDevPhone();
           try { await auth().signOut(); } catch {}
           dispatch(clearAuth());
@@ -74,6 +76,7 @@ const CustomerProfileScreen = () => {
                   try {
                     setLoading(true);
                     await deleteAccount();
+                    await releasePushOnLogout();
                     clearDevPhone();
                     try { await auth().signOut(); } catch {}
                     dispatch(clearAuth());

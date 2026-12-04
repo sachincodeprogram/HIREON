@@ -10,6 +10,7 @@ import { name as appName } from './app.json';
 import { displayOrderRing } from './src/services/orderRingNotification';
 import { declineOrder } from './src/services/orderService';
 import { notifyOrderCancelled } from './src/services/orderCancelNotification';
+import { getSessionRole } from './src/services/pushService';
 
 // Naya-order push data-only aata hai (backend/src/utils/push.js) taaki screen
 // off / app background / app band — har haal me yeh handler chale aur hum
@@ -18,6 +19,10 @@ import { notifyOrderCancelled } from './src/services/orderCancelNotification';
 // notifee getInitialNotification / onForegroundEvent se ring modal kholta hai.
 messaging().setBackgroundMessageHandler(async remoteMessage => {
   if (remoteMessage?.data?.type === 'new_order_request') {
+    // Is phone par rider logged in NAHI (customer / logout) — ring mat bajao.
+    // Purana rider token backend par atka reh gaya ho tab bhi customer ka phone chup.
+    const role = await getSessionRole();
+    if (role && role !== 'rider') return;
     await displayOrderRing(remoteMessage.data);
   } else if (remoteMessage?.data?.type === 'order_withdrawn') {
     // Order cancel ho gaya / kisi aur rider ne le liya — baj rahi ring turant
@@ -28,6 +33,8 @@ messaging().setBackgroundMessageHandler(async remoteMessage => {
     // Customer ne cancel kiya aur rider ki app band/background thi — tray me
     // "Order Cancelled" dikhao (socket wale alert jaisi hi id, duplicate nahi).
     const { orderId, displayId } = remoteMessage.data;
+    const role = await getSessionRole();
+    if (role && role !== 'rider') return; // yeh alert sirf rider ke liye hai
     if (typeof orderId === 'string') {
       await notifyOrderCancelled(orderId, typeof displayId === 'string' ? displayId : undefined);
     }

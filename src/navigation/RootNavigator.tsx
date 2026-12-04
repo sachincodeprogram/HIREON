@@ -19,6 +19,7 @@ import { getMyProfile } from '../services/authService';
 import { getDevPhone, onAccountBlocked } from '../services/apiClient';
 import { disconnectSocket } from '../services/socketService';
 import { stopDutyTracking } from '../services/dutyTrackingService';
+import { saveSessionRole, registerCustomerPush } from '../services/pushService';
 import type { RootState } from '../store';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -69,6 +70,17 @@ const RootNavigator = () => {
   useEffect(() => {
     if (role !== 'rider' || blocked) stopDutyTracking();
   }, [role, blocked]);
+
+  // Kaun logged in hai — headless push handler (index.js) isi se tay karta hai
+  // ki naye order ki ring bajani hai. Customer login par isi phone ka FCM
+  // token customer ke naam karo taaki purane rider account se hat jaaye.
+  useEffect(() => {
+    // role null par kuch nahi likhte — network fail se profile na aaye to rider
+    // ki ring band na ho. 'none' sirf logout (releasePushOnLogout) likhta hai.
+    if (initializing || !role) return;
+    saveSessionRole(blocked ? 'blocked' : role);
+    if (role === 'customer' && !blocked) registerCustomerPush();
+  }, [role, blocked, initializing]);
 
   // App chalte-chalte admin ne block kiya (API 403 / socket reject) — profile dobara
   // lao; isBlocked true aate hi "Account blocked" screen khul jaati hai.
