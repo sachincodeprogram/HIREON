@@ -21,6 +21,22 @@ type PhotonFeature = {
 }
 const PHOTON = 'https://photon.komoot.io/api/'
 const INDIA_BBOX = '68,6,98,37'
+// Photon down/blocked ho to Nominatim (OSM) — usage policy: max 1 request/sec, isliye throttle + cache
+const NOMINATIM = 'https://nominatim.openstreetmap.org/search'
+const NOMINATIM_GAP_MS = 1100
+const FETCH_TIMEOUT_MS = 5000
+const PIN_RE = /^\d{6}$/
+type NominatimHit = { place_id: number; lat: string; lon: string; name?: string; display_name: string; addresstype?: string; boundingbox?: [string, string, string, string] } // [S, N, W, E]
+const NOMINATIM_AREA_TYPES = ['city', 'town', 'village', 'suburb', 'neighbourhood', 'quarter', 'borough', 'city_district', 'district', 'county', 'state_district', 'state', 'postcode', 'hamlet', 'municipality']
+const nominatimCache = new Map<string, NominatimHit[]>()
+let nominatimLast = 0
+
+// fetch par timeout — warna block hua server spinner ko minute bhar ghuma deta hai
+async function fetchWithTimeout(url: string) {
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS)
+  try { return await fetch(url, { signal: ctl.signal }) } finally { clearTimeout(t) }
+}
 
 const AREA_TYPES = ['sublocality', 'locality', 'neighborhood', 'postal_code', 'administrative_area_level_2', 'administrative_area_level_3']
 const AREA_FALLBACK_RADIUS_M = 1500
@@ -42,6 +58,7 @@ export default function MapSearch({ map, riders, orders = [], variant = 'locatio
   const token = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
   const placesBroken = useRef(false)
   const geocoderBroken = useRef(false)
+  const photonBroken = useRef(false)
   const seq = useRef(0)
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -117,7 +134,42 @@ export default function MapSearch({ map, riders, orders = [], variant = 'locatio
         geocoderBroken.current = true
       }
     }
-    return fetchPhoton(text)
+    if (!photonBroken.current) {
+      try { return await fetchPhoton(text) } catch {
+        // Photon timeout/blocked — is session me dobara 5s wait mat karao
+        photonBroken.current = true
+      }
+    }
+    return fetchNominatim(text)
+  }
+
+  // Nominatim (OSM) — aakhri fallback; PIN code ke liye postalcode param se search
+  async function fetchNominatim(text: string): Promise<Hit[]> {
+    const kind = isArea ? 'area' as const : 'place' as const
+    const key = kind + '|' + text.toLowerCase()
+    let rows = nominatimCache.get(key)
+    if (!rows) {
+      const wait = nominatimLast + NOMINATIM_GAP_MS - Date.now()
+      if (wait > 0) await new Promise(r => setTimeout(r, wait))
+      nominatimLast = Date.now()
+      const p = new URLSearchParams({ format: 'jsonv2', limit: '8', countrycodes: 'in', 'accept-language': 'en' })
+      if (PIN_RE.test(text)) p.set('postalcode', text); else p.set('q', text)
+      const c = map?.getCenter()
+      if (c) p.set('viewbox', [c.lng() - 1, c.lat() + 1, c.lng() + 1, c.lat() - 1].join(','))
+      const res = await fetchWithTimeout(NOMINATIM + '?' + p)
+      if (!res.ok) throw new Error('Nominatim ' + res.status)
+      rows = await res.json() as NominatimHit[]
+      nominatimCache.set(key, rows)
+    }
+    const areaOnly = isArea ? rows.filter(r => r.addresstype && NOMINATIM_AREA_TYPES.includes(r.addresstype)) : rows
+    return (areaOnly.length ? areaOnly : rows).slice(0, 6).map(r => {
+      const [first, ...rest] = r.display_name.split(', ')
+      const b = r.boundingbox?.map(Number)
+      return {
+        kind, id: 'n' + r.place_id, title: r.name || first, sub: (r.name && r.name !== first ? [first, ...rest] : rest).join(', '),
+        osm: { lat: Number(r.lat), lng: Number(r.lon), extent: b && b.every(Number.isFinite) ? [b[2], b[1], b[3], b[0]] as [number, number, number, number] : undefined },
+      }
+    })
   }
 
   // OpenStreetMap search — free, key nahi chahiye; type karte-karte suggestions ke liye bana hai
@@ -128,7 +180,7 @@ export default function MapSearch({ map, riders, orders = [], variant = 'locatio
     if (c) { p.set('lat', String(c.lat())); p.set('lon', String(c.lng())) }
     // Area box me sirf locality/sector/city/district — PIN code (sirf number) par filter mat lagao
     if (isArea && !/^\d{3,6}$/.test(text)) ['city', 'district', 'locality', 'county', 'state'].forEach(l => p.append('layer', l))
-    const res = await fetch(PHOTON + '?' + p)
+    const res = await fetchWithTimeout(PHOTON + '?' + p)
     if (!res.ok) throw new Error('Photon ' + res.status)
     const { features } = await res.json() as { features: PhotonFeature[] }
     const seen = new Set<string>()
